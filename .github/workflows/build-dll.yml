@@ -1,0 +1,48 @@
+name: Build Wayfarer.dll (20 companions)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: CommonLibSSE-NG 7.5.1
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v7.5.1 https://github.com/alandtse/CommonLibSSE-NG.git build/deps/CommonLibSSE-NG-7.5.1
+          $rev = git -C build/deps/CommonLibSSE-NG-7.5.1 rev-parse HEAD
+          if ($rev -ne 'bedcb1e05418baba7b316a650b6180c2dd6007a8') { throw "Unexpected CommonLib revision $rev" }
+
+      - name: vcpkg dependencies
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install "--x-manifest-root=$PWD/build/deps/CommonLibSSE-NG-7.5.1" "--x-install-root=$PWD/build/deps/vcpkg-7.5.1" --triplet=x64-windows-static-md --x-no-default-features
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $prefix = "$PWD/build/deps/vcpkg-7.5.1/x64-windows-static-md"
+          cmake -S . -B build/modern -G 'Visual Studio 17 2022' -A x64 "-DWAYFARER_COMMONLIB_SOURCE=$PWD/build/deps/CommonLibSSE-NG-7.5.1" "-DCMAKE_PREFIX_PATH=$prefix" "-DSIMPLEINI_INCLUDE_DIRS=$prefix/include" -DBUILD_TESTS=OFF -DENABLE_SKYRIM_SE=ON -DENABLE_SKYRIM_AE=ON -DENABLE_SKYRIM_VR=OFF -DSKSE_SUPPORT_XBYAK=ON -DSKSE_SUPPORT_PATCH_SAFETY=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration failed' }
+
+      - name: Build Wayfarer.dll
+        shell: pwsh
+        run: |
+          cmake --build build/modern --config Release --target Wayfarer --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          Get-Item build/modern/bin/Release/Wayfarer.dll
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wayfarer-dll
+          path: |
+            build/modern/bin/Release/Wayfarer.dll
+            build/modern/bin/Release/Wayfarer.pdb
